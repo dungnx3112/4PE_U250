@@ -113,7 +113,7 @@ while IFS=$'\t' read -r id input_tokens output_tokens category prompt <&3; do
     --banks "$DATA_DIR" --rope "${DATA_DIR}/rope_lut.bin" \
     --tokenizer "${DATA_DIR}/tokenizer.bin" --embeddings "${DATA_DIR}/embeddings.bin" \
     --prompt "$fitted_prompt" --max-tokens "$output_tokens" \
-    --verbose --logits --temperature 0 --repeat-penalty 1.1 2>&1 | tee "$log_file"
+    --verbose --logits --temperature 0.7 --top-p 0.9 --repeat-penalty 1.1 2>&1 | tee "$log_file"
   generated="$(sed -n 's/^\[Stats\].* generated=\([0-9][0-9]*\).*$/\1/p' "$log_file" | tail -n 1)"
   inference_ms="$(sed -n 's/^\[Stats\].*total_inference_ms=\([0-9.][0-9.]*\).*$/\1/p' "$log_file" | tail -n 1)"
   token_ids="$(sed -n 's/^\[Generated tokens\] *//p' "$log_file" | tail -n 1)"
