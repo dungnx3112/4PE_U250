@@ -23,10 +23,10 @@ Options:
   --help            Show this help
 
 Input/output plan:
-  prompts 1-10:   10 input tokens, generate 10 tokens
-  prompts 11-40:  20 input tokens, generate 30 tokens
-  prompts 41-70:  30 input tokens, generate 30 tokens
-  prompts 71-100: 40 input tokens, generate 30 tokens
+  prompts 1-10:    10 input tokens, generate up to 50 tokens
+  prompts 11-30:  20 input tokens, generate up to 200 tokens
+  prompts 31-60:  30 input tokens, generate up to 300 tokens
+  prompts 61-100: 40 input tokens, generate up to 400 tokens
 EOF
 }
 
@@ -70,37 +70,96 @@ count_tokens() {
 }
 
 fit_prompt() {
-  local prompt="$1" target="$2" count word trial trial_count advanced
-  local -a words additions=("please" "briefly" "clearly" "today" "example" "details" "in practice")
-  read -r -a words <<< "$prompt"
-  prompt="${words[*]}"
+  local prompt="$1" target="$2" count trial mid low high best_index best_prompt
+  local scan_from scan_to index
+  local -a seed_words all_words fillers=(
+    "Consider the people affected and explain how their needs may differ."
+    "Discuss practical costs, available resources, and likely tradeoffs."
+    "Include an example that makes the main idea clear to a general reader."
+    "Explain what someone could do first and what steps might follow."
+    "Take account of safety, access, fairness, and long term maintenance."
+    "Describe likely difficulties and realistic ways to address them."
+    "Compare more than one option before making a recommendation."
+    "Keep the explanation accurate, organized, and useful in everyday life."
+    "Consider how the situation could change over time or in different places."
+    "Point out which details are most important for making a sound decision."
+    "Explain how people can check whether the proposed approach is working."
+    "Mention simple alternatives for people with limited time or money."
+    "Separate immediate actions from improvements that require longer planning."
+    "Use clear reasoning and avoid assumptions that may not fit everyone."
+    "Describe how neighbors, workers, or local groups could contribute."
+    "Consider both positive effects and possible unintended consequences."
+    "Give practical guidance that can be adapted to different circumstances."
+    "Explain what information would help compare the available choices."
+    "Include ways to make the result welcoming and easy to access."
+    "End with a concise recommendation supported by the details above."
+    "Think about who is responsible and what support they may need."
+    "Describe how a small change could affect the wider community."
+    "Mention useful signs that show whether the plan is succeeding."
+    "Explain how to balance convenience with reliability and safety."
+    "Consider how people with different experience levels might respond."
+    "Offer steps that can be started without specialized equipment."
+    "Clarify which parts depend on local rules or available services."
+    "Describe a reasonable way to review the outcome after some time."
+    "Avoid relying on a single example when several situations are possible."
+    "Explain why the proposed choice fits the needs described above."
+    "Include a short comparison of benefits, limits, and effort."
+    "Consider what could make the approach difficult to maintain."
+  )
+  read -r -a seed_words <<< "$prompt"
+  prompt="${seed_words[*]}"
   count="$(count_tokens "$prompt")"
-  # Shorten overlong seed prompts from the end at whole-word boundaries.
-  while (( count > target && ${#words[@]} > 1 )); do
-    last_index=$((${#words[@]} - 1))
-    unset "words[$last_index]"
-    prompt="${words[*]}"
+  while (( count > target && ${#seed_words[@]} > 1 )); do
+    unset 'seed_words[-1]'
+    prompt="${seed_words[*]}"
     count="$(count_tokens "$prompt")"
   done
   (( count <= target )) || die "cannot fit prompt into $target tokens"
-  while (( count < target )); do
-    advanced=0
-    for word in "${additions[@]}"; do
-      trial="${words[*]} ${word}"
-      trial_count="$(count_tokens "$trial")"
-      if (( trial_count > count && trial_count <= target )); then
-        read -r -a words <<< "$trial"
-        count="$trial_count"
-        advanced=1
-        break
-      fi
-    done
-    if (( advanced == 0 )); then die "could not make exact $target-token prompt from: ${words[*]}"; fi
+
+  all_words=("${seed_words[@]}")
+  for filler in "${fillers[@]}"; do
+    read -r -a filler_words <<< "$filler"
+    all_words+=("${filler_words[@]}")
   done
-  prompt="${words[*]}"
-  count="$(count_tokens "$prompt")"
-  if (( count != target )); then die "internal tokenizer count error: wanted $target, got $count"; fi
-  printf '%s\n' "$prompt"
+  # Repeat varied contextual guidance only if the first pass is too short.
+  while ((${#all_words[@]} < target * 3)); do
+    all_words+=("${all_words[@]:${#seed_words[@]}}")
+  done
+
+  low=${#seed_words[@]}
+  high=${#all_words[@]}
+  best_index=$low
+  best_prompt="${seed_words[*]}"
+  while (( low <= high )); do
+    mid=$(((low + high) / 2))
+    trial="${all_words[*]:0:mid}"
+    count="$(count_tokens "$trial")"
+    if (( count == target )); then
+      printf '%s\n' "$trial"
+      return 0
+    elif (( count < target )); then
+      best_index=$mid
+      best_prompt="$trial"
+      low=$((mid + 1))
+    else
+      high=$((mid - 1))
+    fi
+  done
+
+  # Token boundaries can merge/split adjacent words; inspect nearby prefixes.
+  scan_from=$((best_index - 8))
+  (( scan_from < ${#seed_words[@]} )) && scan_from=${#seed_words[@]}
+  scan_to=$((best_index + 12))
+  (( scan_to > ${#all_words[@]} )) && scan_to=${#all_words[@]}
+  for ((index=scan_from; index<=scan_to; index++)); do
+    trial="${all_words[*]:0:index}"
+    count="$(count_tokens "$trial")"
+    if (( count == target )); then
+      printf '%s\n' "$trial"
+      return 0
+    fi
+  done
+  die "could not construct an exact $target-token prompt near: $best_prompt"
 }
 
 mkdir -p -- "$OUT_DIR"
@@ -112,7 +171,7 @@ exec 3< "$PROMPT_FILE"
 while IFS=$'\t' read -r id input_tokens output_tokens category prompt <&3; do
   [[ "$id" =~ ^[0-9]+$ ]] || continue
   if (( id < START_ID || id > END_ID )); then continue; fi
-  [[ "$input_tokens" =~ ^(10|20|30|40)$ && "$output_tokens" =~ ^(10|30)$ ]] \
+  [[ "$input_tokens" =~ ^(10|20|30|40)$ && "$output_tokens" =~ ^(50|200|300|400)$ ]] \
     || die "invalid token lengths in prompt row $id"
   fitted_prompt="$(fit_prompt "$prompt" "$input_tokens")"
   actual_input="$(count_tokens "$fitted_prompt")"
