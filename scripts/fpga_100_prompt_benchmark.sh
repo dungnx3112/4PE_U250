@@ -4,7 +4,6 @@ set -Eeuo pipefail
 
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
 ROOT_DIR="$(cd -- "${SCRIPT_DIR}/.." && pwd -P)"
-RUNNER="${ROOT_DIR}/run_inference.sh"
 PROMPT_FILE="${SCRIPT_DIR}/fpga_100_prompts.tsv"
 
 usage() {
@@ -110,9 +109,12 @@ while IFS=$'\t' read -r id input_tokens output_tokens category prompt <&3; do
   printf '\n[%03d/100] input=%s token, output=%s token\nPrompt: %s\n' \
     "$id" "$actual_input" "$output_tokens" "$fitted_prompt"
   log_file="${OUT_DIR}/prompt_$(printf '%03d' "$id").log"
-  "$RUNNER" "$XCLBIN" --data-dir "$DATA_DIR" --host-bin "$HOST_BIN" \
-    --device "$DEVICE" --prompt "$fitted_prompt" --max-tokens "$output_tokens" \
-    --time --log "$log_file" --repeat-penalty 1.0 | tee "${OUT_DIR}/prompt_$(printf '%03d' "$id").console.log"
+  "$HOST_BIN" --xclbin "$XCLBIN" --device "$DEVICE" \
+    --banks "$DATA_DIR" --rope "${DATA_DIR}/rope_lut.bin" \
+    --tokenizer "${DATA_DIR}/tokenizer.bin" \
+    --embeddings "${DATA_DIR}/embeddings.bin" \
+    --prompt "$fitted_prompt" --max-tokens "$output_tokens" \
+    --verbose --temperature 0 --repeat-penalty 1.0 2>&1 | tee "$log_file"
   generated="$(sed -n 's/^\[Stats\].* generated=\([0-9][0-9]*\).*$/\1/p' "$log_file" | tail -n 1)"
   inference_ms="$(sed -n 's/^\[Stats\].*total_inference_ms=\([0-9.][0-9.]*\).*$/\1/p' "$log_file" | tail -n 1)"
   token_ids="$(sed -n 's/^\[Generated tokens\] *//p' "$log_file" | tail -n 1)"
