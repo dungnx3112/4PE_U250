@@ -32,10 +32,6 @@ die() { printf 'Error: %s\n' "$*" >&2; exit 2; }
 [[ $# -gt 0 ]] || { usage; exit 2; }
 XCLBIN="$1"; shift
 DATA_DIR=""; HOST_BIN=""; DEVICE="0000:13:00.0"
-if [[ -z "${XILINX_XRT:-}" && -f /opt/xilinx/xrt/setup.sh ]]; then
-  # Make the host executable and its tokenizer-only mode find XRT libraries.
-  source /opt/xilinx/xrt/setup.sh >/dev/null
-fi
 OUT_DIR="${ROOT_DIR}/logs/benchmark_$(date '+%Y%m%d_%H%M%S')"
 START_ID=1; END_ID=100
 while (($#)); do
@@ -76,14 +72,7 @@ fit_prompt() {
   read -r -a words <<< "$prompt"
   prompt="${words[*]}"
   count="$(count_tokens "$prompt")"
-  # Shorten overlong seed prompts at whole-word boundaries, then pad if needed.
-  while (( count > target && ${#words[@]} > 1 )); do
-    last_index=$((${#words[@]} - 1))
-    unset "words[$last_index]"
-    prompt="${words[*]}"
-    count="$(count_tokens "$prompt")"
-  done
-  (( count <= target )) || die "cannot fit prompt into $target tokens"
+  (( count <= target )) || die "prompt $prompt is longer than $target tokens; edit the prompt list"
   while (( count < target )); do
     advanced=0
     for word in "${additions[@]}"; do
@@ -122,10 +111,9 @@ while IFS=$'\t' read -r id input_tokens output_tokens category prompt <&3; do
   log_file="${OUT_DIR}/prompt_$(printf '%03d' "$id").log"
   "$HOST_BIN" --xclbin "$XCLBIN" --device "$DEVICE" \
     --banks "$DATA_DIR" --rope "${DATA_DIR}/rope_lut.bin" \
-    --tokenizer "${DATA_DIR}/tokenizer.bin" \
-    --embeddings "${DATA_DIR}/embeddings.bin" \
+    --tokenizer "${DATA_DIR}/tokenizer.bin" --embeddings "${DATA_DIR}/embeddings.bin" \
     --prompt "$fitted_prompt" --max-tokens "$output_tokens" \
-    --verbose --temperature 0 --repeat-penalty 1.0 2>&1 | tee "$log_file"
+    --verbose --logits --temperature 0 --repeat-penalty 1.1 2>&1 | tee "$log_file"
   generated="$(sed -n 's/^\[Stats\].* generated=\([0-9][0-9]*\).*$/\1/p' "$log_file" | tail -n 1)"
   inference_ms="$(sed -n 's/^\[Stats\].*total_inference_ms=\([0-9.][0-9.]*\).*$/\1/p' "$log_file" | tail -n 1)"
   token_ids="$(sed -n 's/^\[Generated tokens\] *//p' "$log_file" | tail -n 1)"
