@@ -11,6 +11,9 @@ usage() {
 Usage:
   bash scripts/fpga_100_prompt_benchmark.sh XCLBIN --data-dir DIR --host-bin PATH [options]
 
+Input prompts are trimmed or padded at word boundaries, then verified with
+  decode_host --tokenize-only to match the exact requested tokenizer length.
+
 Options:
   --device ID       XRT device BDF (default: 0000:13:00.0)
   --prompts FILE    TSV prompt file (default: scripts/fpga_100_prompts.tsv)
@@ -72,7 +75,14 @@ fit_prompt() {
   read -r -a words <<< "$prompt"
   prompt="${words[*]}"
   count="$(count_tokens "$prompt")"
-  (( count <= target )) || die "prompt $prompt is longer than $target tokens; edit the prompt list"
+  # Shorten overlong seed prompts from the end at whole-word boundaries.
+  while (( count > target && ${#words[@]} > 1 )); do
+    last_index=$((${#words[@]} - 1))
+    unset "words[$last_index]"
+    prompt="${words[*]}"
+    count="$(count_tokens "$prompt")"
+  done
+  (( count <= target )) || die "cannot fit prompt into $target tokens"
   while (( count < target )); do
     advanced=0
     for word in "${additions[@]}"; do
