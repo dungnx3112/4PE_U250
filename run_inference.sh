@@ -23,11 +23,13 @@ Options:
   -i, --prompt TEXT       Input prompt text (default: Hello; -p also accepted)
   -n, --max-tokens N      Number of tokens to generate (default: 32)
       --time             Print per-token timing and detailed host diagnostics
+      --logits           Print the 3 highest raw logits per generated token
   -d, --device DEVICE     XRT device BDF (default: 0000:13:00.0)
       --host-bin PATH     Path to the host executable
       --data-dir DIR      Model data directory
                           (default: /dev/shm/4PE_U250_dense)
       --log FILE          Log path (default: logs/<xclbin>_<timestamp>.log)
+      --repeat-penalty F  Repetition penalty (default: 1.1)
   -h, --help              Show this help
 
 Examples:
@@ -126,6 +128,8 @@ HOST_BIN="${HOST_BIN:-}"
 DATA_DIR="${DATA_DIR:-/dev/shm/4PE_U250_dense}"
 LOG_FILE=""
 SHOW_TIME=0
+SHOW_LOGITS=0
+REPEAT_PENALTY="${REPEAT_PENALTY:-1.1}"
 
 # A second positional argument is accepted as the prompt for quick runs.
 if [[ $# -gt 0 && "$1" != -* ]]; then
@@ -146,6 +150,10 @@ while [[ $# -gt 0 ]]; do
       SHOW_TIME=1
       shift
       ;;
+    --logits)
+      SHOW_LOGITS=1
+      shift
+      ;;
     -n|--max-tokens)
       [[ $# -ge 2 ]] || die "$1 requires a value"
       MAX_TOKENS="$2"
@@ -164,6 +172,11 @@ while [[ $# -gt 0 ]]; do
     --data-dir)
       [[ $# -ge 2 ]] || die "$1 requires a value"
       DATA_DIR="$2"
+      shift 2
+      ;;
+    --repeat-penalty)
+      [[ $# -ge 2 ]] || die "$1 requires a value"
+      REPEAT_PENALTY="$2"
       shift 2
       ;;
     --log)
@@ -230,12 +243,15 @@ declare -a CMD=(
 if (( SHOW_TIME )); then
   CMD+=(--verbose)
 fi
+if (( SHOW_LOGITS )); then
+  CMD+=(--logits)
+fi
 if (( EXTRA_ARGS_COUNT > 0 )); then
   CMD+=("${EXTRA_ARGS[@]}")
 fi
 # Keep greedy decoding with repetition penalty explicit, including when an old
 # config or extra host options contain sampling overrides (last value wins).
-CMD+=(--temperature 0 --repeat-penalty 1.1)
+CMD+=(--temperature 0 --repeat-penalty "${REPEAT_PENALTY}")
 
 if (( SHOW_TIME )); then
   printf 'XCLBIN : %s\n' "${XCLBIN}"
