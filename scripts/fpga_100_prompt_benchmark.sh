@@ -32,6 +32,10 @@ die() { printf 'Error: %s\n' "$*" >&2; exit 2; }
 [[ $# -gt 0 ]] || { usage; exit 2; }
 XCLBIN="$1"; shift
 DATA_DIR=""; HOST_BIN=""; DEVICE="0000:13:00.0"
+if [[ -z "${XILINX_XRT:-}" && -f /opt/xilinx/xrt/setup.sh ]]; then
+  # Make the host executable and its tokenizer-only mode find XRT libraries.
+  source /opt/xilinx/xrt/setup.sh >/dev/null
+fi
 OUT_DIR="${ROOT_DIR}/logs/benchmark_$(date '+%Y%m%d_%H%M%S')"
 START_ID=1; END_ID=100
 while (($#)); do
@@ -72,7 +76,14 @@ fit_prompt() {
   read -r -a words <<< "$prompt"
   prompt="${words[*]}"
   count="$(count_tokens "$prompt")"
-  (( count <= target )) || die "prompt $prompt is longer than $target tokens; edit the prompt list"
+  # Shorten overlong seed prompts at whole-word boundaries, then pad if needed.
+  while (( count > target && ${#words[@]} > 1 )); do
+    last_index=$((${#words[@]} - 1))
+    unset "words[$last_index]"
+    prompt="${words[*]}"
+    count="$(count_tokens "$prompt")"
+  done
+  (( count <= target )) || die "cannot fit prompt into $target tokens"
   while (( count < target )); do
     advanced=0
     for word in "${additions[@]}"; do
