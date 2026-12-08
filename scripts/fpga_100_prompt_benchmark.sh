@@ -110,7 +110,8 @@ fit_prompt() {
   prompt="${seed_words[*]}"
   count="$(count_tokens "$prompt")"
   while (( count > target && ${#seed_words[@]} > 1 )); do
-    unset 'seed_words[-1]'
+    last_index=$((${#seed_words[@]} - 1))
+    unset "seed_words[$last_index]"
     prompt="${seed_words[*]}"
     count="$(count_tokens "$prompt")"
   done
